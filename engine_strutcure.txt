@@ -1,0 +1,198 @@
+================================================================================
+                        COMPUTE ENGINE SYSTEM ARCHITECTURE
+================================================================================
+
+This document outlines the directory structure, skeleton, component roles,
+and data flow diagrams for the Compute Engine.
+
+--------------------------------------------------------------------------------
+1. DIRECTORY SKELETON
+--------------------------------------------------------------------------------
+
+Engine/
+├── run.py                       # Application starter script
+├── engine_strutcure.txt         # [This File] Documentation of the engine structure
+└── engine/                      # Core engine packages
+    ├── config/                  # Environment configuration
+    │   └── environment_config.py
+    ├── database/                # MongoDB client database connection setup
+    │   └── database.py
+    ├── listeners/               # DB change stream listener threads
+    │   ├── camera_listener.py
+    │   └── connection_listener.py
+    ├── manager/                 # Worker lifecycle manager
+    │   └── worker_manager.py
+    ├── models/                  # PyMongo collection references
+    │   ├── camera_model.py
+    │   └── connection_model.py
+    ├── repositories/            # Data Access Layer / DB queries
+    │   ├── camera_repo.py
+    │   └── connection_repo.py
+    ├── schemas/                 # Pydantic data schemas / validation
+    │   ├── camera_schema.py
+    │   ├── connection_schema.py
+    │   └── environment_schema.py
+    ├── services/                # Business logic helper services
+    │   ├── activity_service.py
+    │   └── rtsp_service.py
+    ├── utils/                   # Shared utility modules
+    │   ├── logger.py
+    │   └── to_object_id.py
+    └── workers/                 # Background thread worker logic
+        └── camera_worker.py
+
+
+--------------------------------------------------------------------------------
+2. COMPONENT ROLES & RESPONSIBILITIES
+--------------------------------------------------------------------------------
+
+* server.py
+  - The entry point of the application.
+  - Establishes the database connection.
+  - Initializes repository handlers and the WorkerManager.
+  - Spawns background threads for CameraListener and ConnectionListener.
+  - Queries all existing active cameras/connections and starts a CameraWorker
+    for each one.
+
+* WorkerManager (engine/manager/worker_manager.py)
+  - Thread-safe manager that maintains an in-memory dictionary of all active
+    CameraWorker threads (`self._workers`).
+  - Exposes methods to start, stop, restart, and sync workers based on changes in DB.
+
+* CameraWorker (engine/workers/camera_worker.py)
+  - Runs in its own background daemon thread (`threading.Thread`).
+  - Represents a single camera stream processing loop.
+  - Loop executes every 5 seconds.
+  - Planned pipeline (TODO): Generate RTSP -> Connect Stream -> Read Frames ->
+    AI Detection -> Save Activity.
+
+* Listeners (engine/listeners/)
+  - CameraListener: Watches MongoDB Change Streams for insert, update, replace,
+    or delete operations on the "cameras" collection and instructs WorkerManager.
+  - ConnectionListener: Watches Change Streams on the "connections" collection
+    and triggers a sync for all cameras belonging to that shop.
+
+* Repositories (engine/repositories/)
+  - Decouple DB query filters and fetching logic from the listeners and server.
+  - Apply default status/active filters (e.g., status="online", ai_enabled=True,
+    soft_delete=False).
+
+
+--------------------------------------------------------------------------------
+3. DATA FLOW DIAGRAMS (VISUAL)
+--------------------------------------------------------------------------------
+
+A. ENGINE STARTUP FLOW
+======================
+
++----------------+
+|  Start Server  | (run.py -> server.py)
++----------------+
+        |
+        v
++----------------+
+| Connect Mongo  | (database.py)
++----------------+
+        |
+        +-----------------------------------+-----------------------------------+
+        |                                   |                                   |
+        v                                   v                                   v
++-----------------------+           +-----------------------+           +-----------------------+
+|  ConnectionListener  |           |    CameraListener     |           |    Query Database     |
+|   (Starts Thread)     |           |    (Starts Thread)    |           |                       |
++-----------------------+           +-----------------------+           +-----------------------+
+        |                                   |                                   |
+        | (Listen Change Streams)           | (Listen Change Streams)           v (Active Cameras)
+        v                                   v                           +-----------------------+
+  [ connections ]                     [   cameras   ]                   | For each active Cam:  |
+        |                                   |                           | Match connection and  |
+        |                                   |                           | call WorkerManager    |
+        |                                   |                           +-----------------------+
+        |                                   |                                       |
+        v                                   v                                       v
++-----------------------------------------------------------------------------------------------+
+|                                      WorkerManager                                            |
+|   - Spawns / Manages thread pools of CameraWorkers                                            |
++-----------------------------------------------------------------------------------------------+
+
+
+B. REAL-TIME DB EVENTS DATA FLOW (CHANGE STREAMS)
+=================================================
+
+                    [ MongoDB Change Stream Event ]
+                                   |
+           +-----------------------+-----------------------+
+           | (On Camera change)                            | (On Connection change)
+           v                                               v
+  +------------------+                            +--------------------+
+  |  CameraListener  |                            | ConnectionListener |
+  +------------------+                            +--------------------+
+           |                                               |
+           | (Insert / Update / Delete)                    | (Load cameras for shop)
+           v                                               v
+           |                                      +--------------------+
+           |                                      |    CameraRepo      |
+           |                                      +--------------------+
+           |                                               |
+           |                                               v (List of cameras)
+           v                                               v
+  +--------------------------------------------------------------------+
+  |                           WorkerManager                            |
+  |     (sync_camera / start_worker / stop_worker / restart_worker)     |
+  +--------------------------------------------------------------------+
+                                   |
+                                   v
+                      +-------------------------+
+                      |      CameraWorker       |
+                      |  - start() / stop()     |
+                      +-------------------------+
+
+
+C. WORKER LOOP EXECUTION PIPELINE
+=================================
+
++------------------------+
+|   CameraWorker.run()   |
++------------------------+
+            |
+            v
+  +--------------------+
+  | 1. Generate RTSP   | <--- Uses RTSPService.build(camera, connection)
+  +--------------------+
+            |
+            v
+  +--------------------+
+  | 2. Connect Stream  |
+  +--------------------+
+            |
+            v
+  +--------------------+
+  | 3. Read Frames     |
+  +--------------------+
+            |
+            v
+  +--------------------+
+  | 4. AI Detection    |
+  +--------------------+
+            |
+            v
+  +--------------------+
+  | 5. Save Activity   | <--- Future implementation via ActivityService
+  +--------------------+
+            |
+            v
+   (Sleep 5 seconds & Loop)
+
+
+--------------------------------------------------------------------------------
+4. CURRENT INTEGRATION ISSUES / NOTES
+--------------------------------------------------------------------------------
+- RTSP Service Broken Import:
+  The file `engine/services/rtsp_service.py` currently has the import:
+  `from engine.error_handler.custom_exception import CustomException`
+  However, the `engine/error_handler` package does not exist. It exists in the 
+  `APIS` folder (`APIS/app/error_handler/custom_exception.py`). This needs to be
+  resolved by either copying the custom exception or fixing the package structure.
+- Workers TODOs:
+  Currently, `CameraWorker` only outputs log prints and sleeps. The actual RTSP 
+  connection, frame capture, AI logic, and activity logging are pending.
