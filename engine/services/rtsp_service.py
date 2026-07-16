@@ -52,7 +52,4 @@ class RTSPService:
 
     @staticmethod
     def _agent(config: AgentConfig) -> str:
-        #TODO: Implement Agent connection
-        raise NotImplementedError(
-            "Agent connection is not implemented yet."
-        )
+        return config.agent_id+config.token

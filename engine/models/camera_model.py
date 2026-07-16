@@ -1,2 +1,4 @@
 from engine.database.database import database
-cameras_collection= database["cameras"]
+
+cameras_collection = database["cameras"]
+    

@@ -1,7 +1,7 @@
 import threading
 import time
 
-from engine.services.rtsp_service import RTSPService
+from engine.inference.opencv_engine import OpenCVEngine
 from engine.utils.logger import logger
 
 
@@ -11,16 +11,23 @@ class CameraWorker:
 
         self.camera = camera
         self.connection = connection
-        self.rtsp_url = None
+
         self.thread = None
         self.running = False
+
+        self.engine = OpenCVEngine(
+            camera=self.camera,
+            connection=self.connection
+        )
 
     def start(self):
 
         if self.running:
+
             logger.warning(
-                f"Worker already running : {self.camera.id}"
+                f"Worker already running : {self.camera.name}"
             )
+
             return
 
         self.running = True
@@ -38,12 +45,22 @@ class CameraWorker:
 
     def stop(self):
 
+        if not self.running:
+            return
+
+        logger.info(
+            f"Stopping Worker : {self.camera.name}"
+        )
+
         self.running = False
 
         if self.thread is not None:
+
             self.thread.join(timeout=5)
 
-        logger.warning(
+        self.engine.stop()
+
+        logger.success(
             f"Worker Stopped : {self.camera.name}"
         )
 
@@ -58,48 +75,22 @@ class CameraWorker:
             f"Running Worker : {self.camera.name}"
         )
 
-        try:
-            self.rtsp_url =  RTSPService.build(self.connection)
-            logger.success(
-                f"RTSP Resolved [{self.camera.name}] -> {self.rtsp_url}"
-            )
-
-        except Exception as e:
-
-            logger.exception(e)
-            return
-
         while self.running:
 
             try:
+                frame = self.engine.process()
 
-                logger.info(
-                    f"""
-                    Camera    : {self.camera.name}
-                    Shop ID   : {self.camera.shop_id}
-                    RTSP URL  : {self.rtsp_url}
-                    Status    : Running
-                    """ 
-                )
+                if frame is None:
 
-                # ======================================
-                # Future Pipeline
-                #
-                # DeepStream Pipeline
-                # ↓
-                # PeopleNet
-                # ↓
-                # NvDCF Tracker
-                # ↓
-                # VideoMAE
-                # ↓
-                # ActivityService
-                # ======================================
+                    time.sleep(20)
 
-                time.sleep(20)
+                    continue
+
+                print(frame.shape)
+
 
             except Exception as e:
 
                 logger.exception(e)
 
-                time.sleep(20)
+                time.sleep(5)
