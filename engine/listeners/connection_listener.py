@@ -8,7 +8,7 @@ from engine.repositories.camera_repo import CameraRepo
 from engine.repositories.connection_repo import ConnectionRepo
 
 from engine.manager.worker_manager import WorkerManager
-
+from engine.utils.to_object_id import to_object_id
 from engine.utils.logger import logger
 
 
@@ -72,7 +72,7 @@ class ConnectionListener:
 
                     # Sab cameras nikaalo (active cameras repo filter karega)
                     cameras = self.camera_repo.get_cameras_by_shop_id(
-                        shop_id
+                        to_object_id(shop_id)
                     )
 
                     logger.info(

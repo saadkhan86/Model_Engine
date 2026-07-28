@@ -1,6 +1,7 @@
 import threading
 import time
 
+from engine.detectors.people_net_detector import PeopleNetDetector
 from engine.inference.opencv_engine import OpenCVEngine
 from engine.utils.logger import logger
 
@@ -20,6 +21,8 @@ class CameraWorker:
             connection=self.connection
         )
 
+        self.detector = PeopleNetDetector()
+
     def start(self):
 
         if self.running:
@@ -27,7 +30,6 @@ class CameraWorker:
             logger.warning(
                 f"Worker already running : {self.camera.name}"
             )
-
             return
 
         self.running = True
@@ -60,6 +62,8 @@ class CameraWorker:
 
         self.engine.stop()
 
+        self.detector.unload_model()
+
         logger.success(
             f"Worker Stopped : {self.camera.name}"
         )
@@ -78,16 +82,31 @@ class CameraWorker:
         while self.running:
 
             try:
+
                 frame = self.engine.process()
 
                 if frame is None:
 
-                    time.sleep(20)
+                    time.sleep(1)
 
                     continue
 
-                print(frame.shape)
+                detections = self.detector.detect(frame)
 
+                logger.info(
+                    f"{self.camera.name} -> Detections : {len(detections)}"
+                )
+
+                # Future Pipeline
+                #
+                # tracks = self.tracker.track(detections)
+                #
+                # activities = self.activity.detect(
+                #     frame,
+                #     tracks
+                # )
+                #
+                # self.event_service.save(activities)
 
             except Exception as e:
 

@@ -9,7 +9,7 @@ class PeopleNetDetector(BaseDetector):
     def __init__(self):
 
         super().__init__()
-
+    
         self.load_model()
 
     def load_model(self) -> None:
